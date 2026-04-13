@@ -1,0 +1,55 @@
+# =============================================================================
+# docker-compose.yml — Scalability Test Orchestration
+# Usage:
+#   docker-compose up test       — Run full test suite + gas report
+#   docker-compose up metrics    — Collect metrics only (JSON output)
+#   docker-compose up compile    — Compile contracts and show sizes
+# =============================================================================
+
+version: "3.9"
+
+services:
+  # ---------------------------------------------------------------------------
+  # compile: Compile all contracts and report bytecode sizes
+  # ---------------------------------------------------------------------------
+  compile:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: compile
+    command: npx hardhat compile
+    volumes:
+      - artifacts:/app/artifacts
+      - cache:/app/cache
+
+  # ---------------------------------------------------------------------------
+  # test: Full test suite with gas reporting
+  # ---------------------------------------------------------------------------
+  test:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: test
+    environment:
+      - REPORT_GAS=true
+    volumes:
+      - artifacts:/app/artifacts
+      - cache:/app/cache
+      - ./metrics-output.json:/app/metrics-output.json
+
+  # ---------------------------------------------------------------------------
+  # metrics: Collect comparative metrics (JSON output)
+  # ---------------------------------------------------------------------------
+  metrics:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: metrics
+    volumes:
+      - artifacts:/app/artifacts
+      - cache:/app/cache
+      - ./metrics-output.json:/app/metrics-output.json
+
+volumes:
+  artifacts:
+  cache:

@@ -1,0 +1,31 @@
+{
+  "name": "scalability-test",
+  "version": "1.0.0",
+  "description": "Comparative scalability analysis: Master Contract Pattern vs Diamond Pattern (EIP-2535)",
+  "scripts": {
+    "compile": "npx hardhat compile",
+    "test": "REPORT_GAS=true npx hardhat test",
+    "size": "npx hardhat size-contracts",
+    "deploy:monolithic": "npx hardhat run scripts/deploy-monolithic.ts",
+    "deploy:diamond": "npx hardhat run scripts/deploy-diamond.ts",
+    "metrics": "npx hardhat run scripts/measure-metrics.ts"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-chai-matchers": "^2.0.8",
+    "@nomicfoundation/hardhat-ethers": "^3.0.8",
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "@typechain/ethers-v6": "^0.5.1",
+    "@typechain/hardhat": "^9.1.0",
+    "@types/chai": "^4.3.20",
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^22.10.0",
+    "chai": "^4.5.0",
+    "ethers": "^6.13.4",
+    "hardhat": "^2.22.17",
+    "hardhat-contract-sizer": "^2.10.0",
+    "hardhat-gas-reporter": "^1.0.10",
+    "ts-node": "^10.9.2",
+    "typechain": "^8.3.2",
+    "typescript": "^5.7.2"
+  }
+}

@@ -1,0 +1,153 @@
+{
+  "timestamp": "2026-03-28T15:53:16.165Z",
+  "compiler": "solc 0.8.24",
+  "optimizer": {
+    "enabled": true,
+    "runs": 200,
+    "viaIR": true
+  },
+  "eip170Limit": 24576,
+  "monolithic": {
+    "master": {
+      "deployedBytecodeSize": 26571,
+      "initBytecodeSize": 69214,
+      "deployable": false,
+      "deployGas": null,
+      "exceedsLimit": true,
+      "utilizationPercent": "108.1"
+    },
+    "children": [
+      {
+        "name": "RegistrationChild",
+        "deployedBytecodeSize": 5459,
+        "initBytecodeSize": 6201
+      },
+      {
+        "name": "SubmissionChild",
+        "deployedBytecodeSize": 5472,
+        "initBytecodeSize": 5644
+      },
+      {
+        "name": "EvaluationChild",
+        "deployedBytecodeSize": 5455,
+        "initBytecodeSize": 5631
+      },
+      {
+        "name": "ApprovalChild",
+        "deployedBytecodeSize": 3919,
+        "initBytecodeSize": 4103
+      },
+      {
+        "name": "ExecutionChild",
+        "deployedBytecodeSize": 6146,
+        "initBytecodeSize": 6338
+      },
+      {
+        "name": "MonitoringChild",
+        "deployedBytecodeSize": 6247,
+        "initBytecodeSize": 6434
+      },
+      {
+        "name": "ClosureChild",
+        "deployedBytecodeSize": 5525,
+        "initBytecodeSize": 5696
+      }
+    ],
+    "totalDeployedBytecode": 64794,
+    "totalContracts": 8,
+    "pattern": "Factory/Orchestrator"
+  },
+  "diamond": {
+    "contracts": [
+      {
+        "name": "DiamondCutFacet",
+        "deployedBytecodeSize": 4547,
+        "initBytecodeSize": 4575,
+        "deployGas": "1035679",
+        "deployable": true
+      },
+      {
+        "name": "Diamond",
+        "deployedBytecodeSize": 226,
+        "initBytecodeSize": 4377,
+        "deployGas": "314920",
+        "deployable": true
+      },
+      {
+        "name": "DiamondLoupeFacet",
+        "deployedBytecodeSize": 1891,
+        "initBytecodeSize": 1919,
+        "deployGas": "462113",
+        "deployable": true
+      },
+      {
+        "name": "RegistrationFacet",
+        "deployedBytecodeSize": 5947,
+        "initBytecodeSize": 5975,
+        "deployGas": "1337853",
+        "deployable": true
+      },
+      {
+        "name": "SubmissionFacet",
+        "deployedBytecodeSize": 6402,
+        "initBytecodeSize": 6430,
+        "deployGas": "1435435",
+        "deployable": true
+      },
+      {
+        "name": "EvaluationFacet",
+        "deployedBytecodeSize": 5638,
+        "initBytecodeSize": 5666,
+        "deployGas": "1270490",
+        "deployable": true
+      },
+      {
+        "name": "ApprovalFacet",
+        "deployedBytecodeSize": 4651,
+        "initBytecodeSize": 4679,
+        "deployGas": "1056766",
+        "deployable": true
+      },
+      {
+        "name": "ExecutionFacet",
+        "deployedBytecodeSize": 5302,
+        "initBytecodeSize": 5330,
+        "deployGas": "1198059",
+        "deployable": true
+      },
+      {
+        "name": "MonitoringFacet",
+        "deployedBytecodeSize": 6642,
+        "initBytecodeSize": 6670,
+        "deployGas": "1487386",
+        "deployable": true
+      },
+      {
+        "name": "ClosureFacet",
+        "deployedBytecodeSize": 5566,
+        "initBytecodeSize": 5594,
+        "deployGas": "1254768",
+        "deployable": true
+      },
+      {
+        "name": "StateManagementFacet",
+        "deployedBytecodeSize": 3113,
+        "initBytecodeSize": 3141,
+        "deployGas": "725879",
+        "deployable": true
+      },
+      {
+        "name": "DiamondInit",
+        "deployedBytecodeSize": 2613,
+        "initBytecodeSize": 2641,
+        "deployGas": "617445",
+        "deployable": true
+      }
+    ],
+    "totalDeployedBytecode": 52538,
+    "totalDeployGas": "14893572",
+    "totalTransactions": 13,
+    "largestFacet": 6642,
+    "smallestFacet": 226
+  }
+}
