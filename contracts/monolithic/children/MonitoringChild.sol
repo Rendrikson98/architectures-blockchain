@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import "../../shared/Types.sol";
 import "../../shared/IPhaseContract.sol";
+import "../../shared/IOracleAggregator.sol";
 
 /**
  * @title MonitoringChild - Phase 6: KPI Monitoring & Alerts
@@ -11,6 +12,12 @@ import "../../shared/IPhaseContract.sol";
 contract MonitoringChild is IMonitoringChild {
 
     address public master;
+
+    // Oracle Network integration
+    address public oracleAggregator;
+    bool public oracleEnabled;
+    mapping(uint256 => uint256) public kpiToActiveRequestId;  // kpiId → active requestId (0 = none)
+    mapping(uint256 => uint256) public requestIdToKpiId;       // requestId → kpiId
 
     // --- Storage ---
     mapping(uint256 => KPIIndicator) public kpis;
@@ -90,9 +97,65 @@ contract MonitoringChild is IMonitoringChild {
 
     function updateKPI(uint256 _kpiId, uint256 _newValue) external override onlyMaster {
         require(_kpiId < kpiCount, "KPI does not exist");
-        KPIIndicator storage kpi = kpis[_kpiId];
-        require(kpi.isActive, "KPI is not active");
+        require(kpis[_kpiId].isActive, "KPI is not active");
+        _applyKPIUpdate(_kpiId, _newValue);
+    }
 
+    // ================================================================
+    //              ORACLE NETWORK INTEGRATION
+    // ================================================================
+
+    event OracleKPIUpdateRequested(uint256 indexed kpiId, uint256 requestId, uint256 timestamp);
+    event OracleKPIUpdateFulfilled(uint256 indexed kpiId, uint256 requestId, uint256 aggregatedValue, uint256 timestamp);
+
+    function setOracleAggregator(address _oracle) external override onlyMaster {
+        require(_oracle != address(0), "Oracle: invalid address");
+        oracleAggregator = _oracle;
+        oracleEnabled = true;
+    }
+
+    function requestOracleKPIUpdate(uint256 _kpiId) external override onlyMaster returns (uint256) {
+        require(oracleEnabled && oracleAggregator != address(0), "Oracle: not configured");
+        require(_kpiId < kpiCount, "KPI does not exist");
+        require(kpis[_kpiId].isActive, "KPI is not active");
+        require(kpiToActiveRequestId[_kpiId] == 0, "Oracle: request already pending for this KPI");
+
+        string memory dataRequestId = string(abi.encodePacked("gov-kpi-", _toString(_kpiId)));
+        uint256 requestId = IOracleAggregator(oracleAggregator).requestData(dataRequestId);
+
+        kpiToActiveRequestId[_kpiId] = requestId;
+        requestIdToKpiId[requestId] = _kpiId;
+
+        emit OracleKPIUpdateRequested(_kpiId, requestId, block.timestamp);
+        return requestId;
+    }
+
+    function fulfillOracleKPIUpdate(uint256 _requestId) external override onlyMaster {
+        uint256 kpiId = requestIdToKpiId[_requestId];
+        require(kpiToActiveRequestId[kpiId] == _requestId, "Oracle: request ID mismatch");
+
+        IOracleAggregator.DataRequest memory req =
+            IOracleAggregator(oracleAggregator).getRequest(_requestId);
+        require(req.status == 2, "Oracle: request not yet completed"); // STATUS_COMPLETED = 2
+
+        // Clear pending state
+        kpiToActiveRequestId[kpiId] = 0;
+
+        // Apply the oracle-provided aggregated value
+        _applyKPIUpdate(kpiId, req.aggregatedValue);
+
+        // Bidirectional feedback: inform the Oracle Network that data was consumed
+        IOracleAggregator(oracleAggregator).confirmDataUsed(_requestId, true, "");
+
+        emit OracleKPIUpdateFulfilled(kpiId, _requestId, req.aggregatedValue, block.timestamp);
+    }
+
+    // ================================================================
+    //                      INTERNAL HELPERS
+    // ================================================================
+
+    function _applyKPIUpdate(uint256 _kpiId, uint256 _newValue) internal {
+        KPIIndicator storage kpi = kpis[_kpiId];
         uint256 oldValue = kpi.currentValue;
         kpi.currentValue = _newValue;
         kpi.lastUpdated = block.timestamp;
@@ -116,7 +179,6 @@ contract MonitoringChild is IMonitoringChild {
 
         // Auto-escalation check
         if (monitoringConfig.autoEscalation && newSeverity >= AlertSeverity.High) {
-            // Check for unresolved alerts that exceed escalation timeout
             for (uint256 i = 0; i < alertCount; i++) {
                 if (alerts[i].kpiId == _kpiId && !alerts[i].isResolved) {
                     uint256 elapsed = (block.timestamp - alerts[i].triggeredAt) / 1 hours;
@@ -130,6 +192,20 @@ contract MonitoringChild is IMonitoringChild {
         }
 
         emit KPIUpdated(_kpiId, oldValue, _newValue, newSeverity, block.timestamp);
+    }
+
+    function _toString(uint256 value) internal pure returns (string memory) {
+        if (value == 0) return "0";
+        uint256 temp = value;
+        uint256 digits;
+        while (temp != 0) { digits++; temp /= 10; }
+        bytes memory buffer = new bytes(digits);
+        while (value != 0) {
+            digits--;
+            buffer[digits] = bytes1(uint8(48 + uint256(value % 10)));
+            value /= 10;
+        }
+        return string(buffer);
     }
 
     function resolveAlert(uint256 _alertId, string calldata _notes, address _resolver) external override onlyMaster {

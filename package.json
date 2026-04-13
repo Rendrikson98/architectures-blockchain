@@ -6,14 +6,17 @@
     "compile": "npx hardhat compile",
     "test": "REPORT_GAS=true npx hardhat test",
     "size": "npx hardhat size-contracts",
+    "deploy:oracle": "npx hardhat run scripts/deploy-oracle.ts",
     "deploy:monolithic": "npx hardhat run scripts/deploy-monolithic.ts",
-    "deploy:diamond": "npx hardhat run scripts/deploy-diamond.ts",
-    "metrics": "npx hardhat run scripts/measure-metrics.ts"
+    "metrics": "npx hardhat run scripts/measure-metrics.ts",
+    "start:gov-api": "node oracle-nodes/mock-gov-api/index.js",
+    "start:oracle-nodes": "node oracle-nodes/src/index.js"
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-chai-matchers": "^2.0.8",
     "@nomicfoundation/hardhat-ethers": "^3.0.8",
     "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "@openzeppelin/contracts": "^5.6.1",
     "@typechain/ethers-v6": "^0.5.1",
     "@typechain/hardhat": "^9.1.0",
     "@types/chai": "^4.3.20",

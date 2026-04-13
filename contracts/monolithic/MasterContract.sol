@@ -54,6 +54,9 @@ contract MasterContract {
     address public monitoringAddress;
     address public closureAddress;
 
+    // Oracle Network
+    address public oracleAggregatorAddress;
+
     // Orchestration state
     uint256 public stateTransitionCount;
     mapping(ProcessState => uint256) public stateEnteredAt;
@@ -71,6 +74,7 @@ contract MasterContract {
     event ProcessCancelled(uint256 indexed processId, string reason, uint256 timestamp);
     event OperatorAuthorized(address indexed operator, uint256 timestamp);
     event OperatorRevoked(address indexed operator, uint256 timestamp);
+    event OracleAggregatorSet(address indexed oracle, uint256 timestamp);
 
     // ================================================================
     //                          MODIFIERS
@@ -503,6 +507,59 @@ contract MasterContract {
         }
         _updateActivity();
         return monitoringChild.recordSnapshot(_summary, progress, budgetUtilization);
+    }
+
+    // ================================================================
+    //              ORACLE NETWORK INTEGRATION
+    // ================================================================
+
+    /**
+     * @notice Wire the shared OracleAggregator to this process (onlyOwner, called once post-deploy).
+     *         After this call, the Oracle Network can receive data requests from MonitoringChild
+     *         and the Master Contract can confirm data consumption (bidirectional feedback).
+     */
+    function setOracleAggregator(address _oracle) external onlyOwner {
+        require(_oracle != address(0), "Oracle: invalid address");
+        oracleAggregatorAddress = _oracle;
+        monitoringChild.setOracleAggregator(_oracle);
+        emit OracleAggregatorSet(_oracle, block.timestamp);
+    }
+
+    /**
+     * @notice Request a decentralised KPI update from the Oracle Network.
+     *         Only callable by admins during the Monitoring phase.
+     *         Emits DataRequested on OracleAggregator so off-chain nodes respond.
+     */
+    function requestOracleKPIUpdate(uint256 _kpiId)
+        external notClosed
+        returns (uint256)
+    {
+        require(
+            msg.sender == owner ||
+            registrationChild.getParticipantRole(msg.sender) == ParticipantRole.Admin,
+            "Only admin can request oracle update"
+        );
+        require(
+            uint8(currentState) >= uint8(ProcessState.Monitoring),
+            "Monitoring phase not reached"
+        );
+        _updateActivity();
+        return monitoringChild.requestOracleKPIUpdate(_kpiId);
+    }
+
+    /**
+     * @notice Settle an oracle KPI update once the Oracle Network has reached consensus
+     *         (DataAggregated event emitted). Callable by owner or admin.
+     *         Applies the aggregated value to the KPI and sends confirmDataUsed feedback.
+     */
+    function fulfillOracleKPIUpdate(uint256 _requestId) external notClosed {
+        require(
+            msg.sender == owner ||
+            registrationChild.getParticipantRole(msg.sender) == ParticipantRole.Admin,
+            "Not authorized to fulfill oracle update"
+        );
+        _updateActivity();
+        monitoringChild.fulfillOracleKPIUpdate(_requestId);
     }
 
     // ================================================================

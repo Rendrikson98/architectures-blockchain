@@ -203,6 +203,11 @@ interface IMonitoringChild {
     function getActiveAlertCount() external view returns (uint256);
     function getKPICount() external view returns (uint256);
     function getSnapshotCount() external view returns (uint256);
+
+    // Oracle Network integration
+    function setOracleAggregator(address _oracle) external;
+    function requestOracleKPIUpdate(uint256 _kpiId) external returns (uint256 requestId);
+    function fulfillOracleKPIUpdate(uint256 _requestId) external;
 }
 
 interface IClosureChild {

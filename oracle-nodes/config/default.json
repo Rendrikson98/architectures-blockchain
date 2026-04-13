@@ -1,0 +1,7 @@
+{
+  "rpcUrl": "http://localhost:8545",
+  "govApiUrl": "http://localhost:3001",
+  "requestDeadlineBuffer": 30,
+  "timeout": 5000,
+  "retries": 3
+}

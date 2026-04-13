@@ -3,8 +3,8 @@ import * as fs from "fs";
 import * as path from "path";
 
 /**
- * Metrics collection script — gathers all comparative data for the paper.
- * Factory/Orchestrator (Monolithic) vs Diamond (EIP-2535).
+ * Metrics collection script — gathers data for the article.
+ * Factory/Orchestrator (Monolithic) + Oracle Network overhead.
  */
 
 interface ContractMetrics {
@@ -15,26 +15,35 @@ interface ContractMetrics {
   deployable: boolean;
 }
 
-function getSelectors(contract: any): string[] {
-  const signatures = Object.keys(contract.interface.fragments.reduce((acc: any, f: any) => {
-    if (f.type === "function") {
-      acc[f.format("sighash")] = true;
-    }
-    return acc;
-  }, {}));
-  return signatures.map((s: string) => contract.interface.getFunction(s)!.selector);
+interface OracleMetrics {
+  oracleAggregatorBytecodeSize: number;
+  oracleAggregatorDeployedBytecodeSize: number;
+  oracleAggregatorDeployGas: bigint | null;
+  setupGas: bigint | null;        // authorizeCaller + setOracleAggregator
+  requestGas: bigint | null;      // requestOracleKPIUpdate
+  fulfillGas: bigint | null;      // fulfillOracleKPIUpdate (includes confirmDataUsed)
+  confirmFeedbackGas: bigint | null; // confirmDataUsed call in isolation (estimated)
+}
+
+async function signOracleResponse(
+  signer: any,
+  requestId: bigint,
+  value: bigint
+): Promise<string> {
+  const messageHash = ethers.solidityPackedKeccak256(
+    ["uint256", "uint256"],
+    [requestId, value]
+  );
+  return signer.signMessage(ethers.getBytes(messageHash));
 }
 
 async function main() {
-  const [deployer] = await ethers.getSigners();
-  const metrics: Record<string, ContractMetrics[]> = {
-    monolithic: [],
-    diamond: [],
-  };
+  const [deployer, oracle1, oracle2, oracle3] = await ethers.getSigners();
+  const metrics: Record<string, ContractMetrics[]> = { monolithic: [] };
 
   console.log("╔══════════════════════════════════════════════════════════════╗");
-  console.log("║  COMPARATIVE SCALABILITY METRICS COLLECTION                 ║");
-  console.log("║  Factory/Orchestrator Pattern vs Diamond Pattern (EIP-2535) ║");
+  console.log("║  SCALABILITY & ORACLE METRICS COLLECTION                    ║");
+  console.log("║  Factory/Orchestrator Pattern + Oracle Network              ║");
   console.log("╚══════════════════════════════════════════════════════════════╝\n");
 
   // ====================================================================
@@ -45,22 +54,24 @@ async function main() {
   const MasterContract = await ethers.getContractFactory("MasterContract");
   const initCodeSize = MasterContract.bytecode.length / 2 - 1;
 
-  // Try deployment
   let masterGas: bigint | null = null;
   let masterDeployable = false;
+  let masterAddress = "";
+  let master: any = null;
+
   const futureTs = Math.floor(Date.now() / 1000) + 365 * 24 * 60 * 60;
 
   try {
-    const master = await MasterContract.deploy(1, "Test", "Desc", 100, futureTs);
+    master = await MasterContract.deploy(1, "Metrics Process", "Desc", 100, futureTs);
     await master.waitForDeployment();
     const receipt = await master.deploymentTransaction()?.wait();
     masterGas = receipt!.gasUsed;
     masterDeployable = true;
+    masterAddress = await master.getAddress();
   } catch {
     masterDeployable = false;
   }
 
-  // Read deployed bytecode size from artifacts
   const masterArtifactPath = path.join(__dirname, "../artifacts/contracts/monolithic/MasterContract.sol/MasterContract.json");
   const masterArtifactJson = JSON.parse(fs.readFileSync(masterArtifactPath, "utf8"));
   const masterDeployedSize = (masterArtifactJson.deployedBytecode.length - 2) / 2;
@@ -74,20 +85,19 @@ async function main() {
   });
 
   console.log(`  MasterContract (Orchestrator)`);
-  console.log(`  Init bytecode: ${initCodeSize} bytes`);
+  console.log(`  Init bytecode:     ${initCodeSize} bytes`);
   console.log(`  Deployed bytecode: ${masterDeployedSize} bytes`);
-  console.log(`  EIP-170 limit: 24,576 bytes`);
-  console.log(`  Utilization: ${((masterDeployedSize / 24576) * 100).toFixed(1)}%`);
-  console.log(`  Deployable: ${masterDeployable ? "YES" : "NO — EXCEEDS EIP-170 LIMIT"}`);
-  if (masterGas) console.log(`  Deploy gas: ${masterGas.toString()}`);
+  console.log(`  EIP-170 limit:     24,576 bytes`);
+  console.log(`  Utilization:       ${((masterDeployedSize / 24576) * 100).toFixed(1)}%`);
+  console.log(`  Deployable (local): ${masterDeployable ? "YES (allowUnlimitedContractSize)" : "NO"}`);
+  if (masterGas) console.log(`  Deploy gas:        ${masterGas.toString()}`);
 
-  // Child contracts
   const childNames = [
     "RegistrationChild", "SubmissionChild", "EvaluationChild",
     "ApprovalChild", "ExecutionChild", "MonitoringChild", "ClosureChild",
   ];
 
-  console.log(`\n  --- Child Contracts (deployed by MasterContract via 'new') ---`);
+  console.log(`\n  --- Child Contracts ---`);
   let totalChildDeployedSize = 0;
 
   for (const name of childNames) {
@@ -102,8 +112,8 @@ async function main() {
       name,
       bytecodeSize: childInitSize,
       deployedBytecodeSize: deployedSize,
-      deployGas: null, // children are deployed by MasterContract constructor
-      deployable: true, // individually they are under 24K
+      deployGas: null,
+      deployable: true,
     });
 
     console.log(`  ${name.padEnd(25)} | Deployed: ${String(deployedSize).padStart(6)} bytes | ${((deployedSize / 24576) * 100).toFixed(1)}% of limit`);
@@ -113,128 +123,133 @@ async function main() {
   console.log(`\n  Total monolithic bytecode (master + 7 children): ${totalMonolithicDeployed} bytes`);
 
   // ====================================================================
-  // 2. DIAMOND METRICS
+  // 2. ORACLE NETWORK METRICS
   // ====================================================================
-  console.log("\n━━━ SCENARIO 2: DIAMOND ARCHITECTURE (EIP-2535) ━━━\n");
+  console.log("\n━━━ SCENARIO 2: ORACLE NETWORK OVERHEAD ━━━\n");
 
-  const diamondContracts = [
-    "DiamondCutFacet", "Diamond", "DiamondLoupeFacet",
-    "RegistrationFacet", "SubmissionFacet", "EvaluationFacet",
-    "ApprovalFacet", "ExecutionFacet", "MonitoringFacet",
-    "ClosureFacet", "StateManagementFacet", "DiamondInit",
-  ];
+  const oracleMetrics: OracleMetrics = {
+    oracleAggregatorBytecodeSize: 0,
+    oracleAggregatorDeployedBytecodeSize: 0,
+    oracleAggregatorDeployGas: null,
+    setupGas: null,
+    requestGas: null,
+    fulfillGas: null,
+    confirmFeedbackGas: null,
+  };
 
-  let totalDiamondDeployedBytecode = 0;
-  let totalDiamondGas = BigInt(0);
-  const facetCuts: any[] = [];
-  let diamondAddress: string = "";
-  let diamondInitAddress: string = "";
+  // Bytecode sizes
+  const OracleFactory = await ethers.getContractFactory("OracleAggregator");
+  oracleMetrics.oracleAggregatorBytecodeSize = OracleFactory.bytecode.length / 2 - 1;
 
-  for (const name of diamondContracts) {
-    const Factory = await ethers.getContractFactory(name);
-    const initSize = Factory.bytecode.length / 2 - 1;
+  const oracleArtifactPath = path.join(__dirname, "../artifacts/contracts/shared/OracleAggregator.sol/OracleAggregator.json");
+  const oracleArtifactJson = JSON.parse(fs.readFileSync(oracleArtifactPath, "utf8"));
+  oracleMetrics.oracleAggregatorDeployedBytecodeSize = (oracleArtifactJson.deployedBytecode.length - 2) / 2;
 
-    // Read deployed bytecode from artifacts
-    let artifactPath: string;
-    if (name === "Diamond" || name === "DiamondCutFacet" || name === "DiamondLoupeFacet" || name === "DiamondInit") {
-      artifactPath = path.join(__dirname, `../artifacts/contracts/diamond/${name}.sol/${name}.json`);
-    } else {
-      artifactPath = path.join(__dirname, `../artifacts/contracts/diamond/facets/${name}.sol/${name}.json`);
-    }
-    const artifactJson = JSON.parse(fs.readFileSync(artifactPath, "utf8"));
-    const deployedSize = (artifactJson.deployedBytecode.length - 2) / 2;
+  // Deploy OracleAggregator
+  try {
+    const oracleContract = await OracleFactory.deploy(2, 10, 300);
+    await oracleContract.waitForDeployment();
+    const oracleAddress = await oracleContract.getAddress();
+    const oracleReceipt = await oracleContract.deploymentTransaction()?.wait();
+    oracleMetrics.oracleAggregatorDeployGas = oracleReceipt!.gasUsed;
 
-    // Deploy
-    let gas: bigint | null = null;
-    let deployable = false;
+    // Register 3 oracle nodes
+    await (await oracleContract.registerOracle(oracle1.address)).wait();
+    await (await oracleContract.registerOracle(oracle2.address)).wait();
+    await (await oracleContract.registerOracle(oracle3.address)).wait();
 
-    try {
-      if (name === "Diamond") {
-        const dcFacet = await (await ethers.getContractFactory("DiamondCutFacet")).deploy();
-        await dcFacet.waitForDeployment();
+    console.log(`  OracleAggregator deployed: ${oracleAddress}`);
+    console.log(`  Deploy gas:      ${oracleMetrics.oracleAggregatorDeployGas}`);
+    console.log(`  Bytecode (init): ${oracleMetrics.oracleAggregatorBytecodeSize} bytes`);
+    console.log(`  Bytecode (dep):  ${oracleMetrics.oracleAggregatorDeployedBytecodeSize} bytes`);
 
-        const contract = await Factory.deploy(deployer.address, await dcFacet.getAddress());
-        await contract.waitForDeployment();
-        const receipt = await contract.deploymentTransaction()?.wait();
-        gas = receipt!.gasUsed;
-        deployable = true;
-        diamondAddress = await contract.getAddress();
-      } else {
-        const contract = await Factory.deploy();
-        await contract.waitForDeployment();
-        const receipt = await contract.deploymentTransaction()?.wait();
-        gas = receipt!.gasUsed;
-        deployable = true;
+    if (masterDeployable && master && masterAddress) {
+      // --- Setup gas: authorizeCaller + setOracleAggregator ---
+      const authTx = await oracleContract.authorizeCaller(masterAddress);
+      const authReceipt = await authTx.wait();
 
-        if (name === "DiamondInit") {
-          diamondInitAddress = await contract.getAddress();
+      const setTx = await master.setOracleAggregator(oracleAddress);
+      const setReceipt = await setTx.wait();
+
+      oracleMetrics.setupGas = authReceipt!.gasUsed + setReceipt!.gasUsed;
+      console.log(`\n  Setup gas (authorizeCaller + setOracle): ${oracleMetrics.setupGas}`);
+
+      // Register a KPI to test oracle round-trip
+      // First transition to Monitoring phase
+      await master.registerParticipant(
+        deployer.address, 1, "Admin User", "Gov Agency", "admin@gov.br",
+        ethers.ZeroHash
+      );
+      // Transition through phases (skip validation for metrics)
+      try {
+        await master.transitionState(1); // Submission
+        await master.transitionState(2); // Evaluation
+        await master.transitionState(3); // Approval
+        await master.transitionState(4); // Execution
+        await master.transitionState(6); // Monitoring
+      } catch { /* Some transitions require min data; metrics focus on oracle gas */ }
+
+      try {
+        const kpiTx = await master.registerKPI("Completion Index", "index", 1000, 700, 900);
+        await kpiTx.wait();
+
+        // --- requestOracleKPIUpdate gas ---
+        const reqTx = await master.requestOracleKPIUpdate(0);
+        const reqReceipt = await reqTx.wait();
+        oracleMetrics.requestGas = reqReceipt!.gasUsed;
+        const requestId = BigInt(1);
+
+        console.log(`  requestOracleKPIUpdate gas: ${oracleMetrics.requestGas}`);
+
+        // Simulate 2 oracle nodes responding
+        const value = BigInt(850);
+        for (const signer of [oracle1, oracle2]) {
+          const sig = await signOracleResponse(signer, requestId, value);
+          const oracleContractWithSigner = oracleContract.connect(signer) as any;
+          await (await oracleContractWithSigner.submitResponse(requestId, value, sig)).wait();
         }
 
-        if (!["Diamond", "DiamondInit", "DiamondCutFacet"].includes(name)) {
-          const selectors = getSelectors(contract);
-          facetCuts.push({
-            facetAddress: await contract.getAddress(),
-            action: 0,
-            functionSelectors: selectors,
-          });
-        }
+        // --- fulfillOracleKPIUpdate gas (includes confirmDataUsed feedback) ---
+        const fulfillTx = await master.fulfillOracleKPIUpdate(requestId);
+        const fulfillReceipt = await fulfillTx.wait();
+        oracleMetrics.fulfillGas = fulfillReceipt!.gasUsed;
+        console.log(`  fulfillOracleKPIUpdate gas: ${oracleMetrics.fulfillGas}`);
+
+      } catch (e: any) {
+        console.log(`  [SKIP] Oracle round-trip skipped (phase transition issue): ${e.message?.substring(0, 100)}`);
       }
-    } catch {
-      deployable = false;
     }
 
-    if (gas) totalDiamondGas += gas;
-    totalDiamondDeployedBytecode += deployedSize;
-
-    metrics.diamond.push({
-      name,
-      bytecodeSize: initSize,
-      deployedBytecodeSize: deployedSize,
-      deployGas: gas,
-      deployable,
-    });
-
-    console.log(`  ${name.padEnd(25)} | Deployed: ${String(deployedSize).padStart(6)} bytes | Gas: ${gas ? gas.toString().padStart(10) : "N/A".padStart(10)} | ${deployable ? "OK" : "FAIL"}`);
-  }
-
-  // Execute diamondCut
-  if (diamondAddress && diamondInitAddress) {
-    const diamondCut = await ethers.getContractAt("IDiamondCut", diamondAddress);
-    const DiamondInitFactory = await ethers.getContractFactory("DiamondInit");
-    const initCalldata = DiamondInitFactory.interface.encodeFunctionData("init", [
-      1, "Test", "Desc", 100, futureTs
-    ]);
-
-    try {
-      const tx = await diamondCut.diamondCut(facetCuts, diamondInitAddress, initCalldata);
-      const receipt = await tx.wait();
-      const cutGas = receipt!.gasUsed;
-      totalDiamondGas += cutGas;
-      console.log(`  ${"diamondCut (tx)".padEnd(25)} | ${"".padStart(22)} | Gas: ${cutGas.toString().padStart(10)} |`);
-    } catch (e: any) {
-      console.log(`  diamondCut failed: ${e.message?.substring(0, 100)}`);
-    }
+  } catch (e: any) {
+    console.log(`  OracleAggregator metrics failed: ${e.message?.substring(0, 100)}`);
   }
 
   // ====================================================================
-  // 3. COMPARATIVE SUMMARY
+  // 3. SUMMARY
   // ====================================================================
   console.log("\n╔══════════════════════════════════════════════════════════════╗");
-  console.log("║                    COMPARATIVE SUMMARY                      ║");
+  console.log("║                       SUMMARY                               ║");
   console.log("╚══════════════════════════════════════════════════════════════╝\n");
 
-  console.log("  ┌───────────────────────────┬──────────────┬──────────────┐");
-  console.log("  │ Metric                    │ Monolithic   │ Diamond      │");
-  console.log("  ├───────────────────────────┼──────────────┼──────────────┤");
-  console.log(`  │ Master/Proxy bytecode     │ ${String(masterDeployedSize).padStart(12)} │ ${String(metrics.diamond.find(m => m.name === "Diamond")?.deployedBytecodeSize || 0).padStart(12)} │`);
-  console.log(`  │ Total deployed bytecode   │ ${String(totalMonolithicDeployed).padStart(12)} │ ${String(totalDiamondDeployedBytecode).padStart(12)} │`);
-  console.log(`  │ Contracts compiled        │ ${String(8).padStart(12)} │ ${String(12).padStart(12)} │`);
-  console.log(`  │ Exceeds EIP-170?          │ ${"YES (master)".padStart(12)} │ ${"NO".padStart(12)} │`);
-  console.log(`  │ Deployable?               │ ${(masterDeployable ? "YES" : "NO").padStart(12)} │ ${"YES".padStart(12)} │`);
-  console.log(`  │ Total deploy gas          │ ${(masterGas ? masterGas.toString() : "N/A (failed)").padStart(12)} │ ${totalDiamondGas.toString().padStart(12)} │`);
-  console.log(`  │ Deploy transactions       │ ${(masterDeployable ? "1" : "1 (failed)").padStart(12)} │ ${String(diamondContracts.length + 1).padStart(12)} │`);
-  console.log(`  │ Largest unit (bytes)      │ ${String(masterDeployedSize).padStart(12)} │ ${String(Math.max(...metrics.diamond.map(m => m.deployedBytecodeSize))).padStart(12)} │`);
-  console.log("  └───────────────────────────┴──────────────┴──────────────┘");
+  console.log("  ┌───────────────────────────┬──────────────┐");
+  console.log("  │ Monolithic Metric         │ Value        │");
+  console.log("  ├───────────────────────────┼──────────────┤");
+  console.log(`  │ MasterContract bytecode   │ ${String(masterDeployedSize).padStart(12)} │`);
+  console.log(`  │ Total deployed bytecode   │ ${String(totalMonolithicDeployed).padStart(12)} │`);
+  console.log(`  │ Contracts compiled        │ ${String(8).padStart(12)} │`);
+  console.log(`  │ Exceeds EIP-170?          │ ${"YES (master)".padStart(12)} │`);
+  console.log(`  │ Deploy gas                │ ${(masterGas ? masterGas.toString() : "N/A (failed)").padStart(12)} │`);
+  console.log("  └───────────────────────────┴──────────────┘");
+
+  console.log("\n  ┌──────────────────────────────────┬──────────────────┐");
+  console.log("  │ Oracle Network Metric            │ Value            │");
+  console.log("  ├──────────────────────────────────┼──────────────────┤");
+  console.log(`  │ OracleAggregator bytecode (dep)  │ ${String(oracleMetrics.oracleAggregatorDeployedBytecodeSize).padStart(16)} │`);
+  console.log(`  │ OracleAggregator deploy gas      │ ${(oracleMetrics.oracleAggregatorDeployGas?.toString() || "N/A").padStart(16)} │`);
+  console.log(`  │ Setup gas (auth + setOracle)     │ ${(oracleMetrics.setupGas?.toString() || "N/A").padStart(16)} │`);
+  console.log(`  │ requestOracleKPIUpdate gas       │ ${(oracleMetrics.requestGas?.toString() || "N/A").padStart(16)} │`);
+  console.log(`  │ fulfillOracleKPIUpdate gas       │ ${(oracleMetrics.fulfillGas?.toString() || "N/A").padStart(16)} │`);
+  console.log("  └──────────────────────────────────┴──────────────────┘");
 
   // ====================================================================
   // 4. SAVE METRICS
@@ -253,7 +268,7 @@ async function main() {
         exceedsLimit: masterDeployedSize > 24576,
         utilizationPercent: ((masterDeployedSize / 24576) * 100).toFixed(1),
       },
-      children: metrics.monolithic.filter(m => m.name !== "MasterContract").map((m) => ({
+      children: metrics.monolithic.filter(m => m.name !== "MasterContract").map(m => ({
         name: m.name,
         deployedBytecodeSize: m.deployedBytecodeSize,
         initBytecodeSize: m.bytecodeSize,
@@ -262,19 +277,20 @@ async function main() {
       totalContracts: 8,
       pattern: "Factory/Orchestrator",
     },
-    diamond: {
-      contracts: metrics.diamond.map((m) => ({
-        name: m.name,
-        deployedBytecodeSize: m.deployedBytecodeSize,
-        initBytecodeSize: m.bytecodeSize,
-        deployGas: m.deployGas?.toString() || null,
-        deployable: m.deployable,
-      })),
-      totalDeployedBytecode: totalDiamondDeployedBytecode,
-      totalDeployGas: totalDiamondGas.toString(),
-      totalTransactions: diamondContracts.length + 1,
-      largestFacet: Math.max(...metrics.diamond.map((m) => m.deployedBytecodeSize)),
-      smallestFacet: Math.min(...metrics.diamond.filter(m => m.deployedBytecodeSize > 100).map((m) => m.deployedBytecodeSize)),
+    oracle: {
+      oracleAggregator: {
+        initBytecodeSize: oracleMetrics.oracleAggregatorBytecodeSize,
+        deployedBytecodeSize: oracleMetrics.oracleAggregatorDeployedBytecodeSize,
+        deployGas: oracleMetrics.oracleAggregatorDeployGas?.toString() || null,
+        exceedsLimit: oracleMetrics.oracleAggregatorDeployedBytecodeSize > 24576,
+      },
+      integration: {
+        setupGas: oracleMetrics.setupGas?.toString() || null,
+        requestOracleKPIUpdateGas: oracleMetrics.requestGas?.toString() || null,
+        fulfillOracleKPIUpdateGas: oracleMetrics.fulfillGas?.toString() || null,
+      },
+      config: { minResponses: 2, outlierThreshold: 10, requestDeadlineSeconds: 300 },
+      architecture: "Pull-request + Push-response + Bidirectional feedback (confirmDataUsed)",
     },
   };
 
